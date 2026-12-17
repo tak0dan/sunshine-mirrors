@@ -1,12 +1,12 @@
 # Maintainer: tak0dan
 pkgname=sunshine-mirrors
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc="Safe pacman mirror ranking: validated before use, with backups and restore"
 arch=('any')
 url="https://github.com/tak0dan/sunshine-mirrors"
 license=('GPL-3.0-or-later')
-depends=('bash' 'curl' 'coreutils')
+depends=('bash' 'curl' 'coreutils' 'diffutils' 'sed' 'grep')
 optdepends=('rate-mirrors: preferred ranking tool' 'reflector: fallback ranking tool')
 makedepends=('git')
 source=("$pkgname::git+$url.git#tag=v$pkgver")
