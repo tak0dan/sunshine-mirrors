@@ -30,12 +30,13 @@ answers() { curl -fsS --max-time 12 -r 0-1023 -o /dev/null "$(probe_url "$1" "$2
 
 any_answers() { local s; while read -r s; do answers "$1" "$s" && return 0; done < <(servers "$2" | head -3); return 1; }   # kind file
 usable() { servers "$1" | grep -q '^https://'; }
+has_server() { servers "$1" | grep -q .; }
 record() { mkdir -p "$S" && sha256sum < "$(list_of "$1")" > "$S/$1.sha256"; }
 recorded() { [ "$(cat "$S/$1.sha256" 2>/dev/null)" = "$(sha256sum < "$2")" ]; }   # kind file: unchanged since we wrote it
 
 theirs() { # kind file: did somebody edit this list by hand?
   local pkg=pacman-mirrorlist; [ "$1" = arch ] || pkg=chaotic-mirrorlist
-  usable "$2" || return 1
+  has_server "$2" || return 1   # any Server line, whatever the scheme (a LAN mirror), is the user's
   recorded "$1" "$2" && return 1
   LC_ALL=C pacman -Qii "$pkg" 2>/dev/null | grep -F "etc/pacman.d/${2##*/}" | grep -qi unmodified && return 1
   # the install image: the packaged list with every HTTPS mirror uncommented
@@ -63,9 +64,15 @@ current_first() { # file: comment out leading Arch mirrors that are down or more
   return 1
 }
 
+stale_list() { # file: would current_first pass over its first mirror? (a list another tool wrote can freeze on a dead one)
+  local t rc; t=$(mktemp) || return 1; cp "$1" "$t"
+  current_first "$t" >/dev/null; cmp -s "$1" "$t"; rc=$?; rm -f "$t"; return $((rc == 0 ? 1 : 0))
+}
+
 last_resort() { # kind: never leave the Arch list without a server
   local list; list=$(list_of "$1")
-  [ "$1" = arch ] && [ -f "$list" ] && ! usable "$list" || return 0
+  [ "$1" = arch ] && [ -f "$list" ] && ! usable "$list" && ! has_server "$list" || return 0
+  [ -z "$(tail -c1 "$list")" ] || echo >> "$list"   # a last line without its newline must not swallow ours
   echo "Server = $GEO/\$repo/os/\$arch" >> "$list"; record "$1"
   say "arch: the list had no HTTPS mirror: added the Arch geo mirror"
 }
@@ -95,7 +102,7 @@ refresh_one() {
   if [ "$kind" = chaotic ] && [ ! -f "$list" ]; then say "$kind: this system does not use that list"; return 0; fi
   if [ $force = 0 ] && [ -f "$list" ]; then
     if theirs "$kind" "$list"; then
-      if any_answers "$kind" "$list"; then say "$kind: this list was edited by hand: kept (to replace it: sunshine-mirrors refresh $kind --force)"; return 0; fi
+      if any_answers "$kind" "$list" && ! { [ "$kind" = arch ] && stale_list "$list"; }; then say "$kind: this list was edited by hand: kept (to replace it: sunshine-mirrors refresh $kind --force)"; return 0; fi
     elif [ $now = 0 ] && recent "$kind" "$list"; then say "$kind: ranked less than a day ago: kept"; return 0; fi
   fi
   tmp=$(mktemp) || return 1
@@ -106,6 +113,7 @@ refresh_one() {
   if [ -f "$list" ]; then
     local i
     for ((i = KEEP - 1; i >= 1; i--)); do [ -f "$list.sunshine-$i" ] && mv -f "$list.sunshine-$i" "$list.sunshine-$((i + 1))"; done
+    [ -e "$list.sunshine-orig" ] || cp -p "$list" "$list.sunshine-orig"   # the list as it was found stays whatever happens later
     cp -f "$list" "$list.sunshine-1"
   fi
   install -m644 "$tmp" "$list.new" && mv -f "$list.new" "$list" || { rm -f "$tmp"; say "$kind: cannot write $list"; return 1; }

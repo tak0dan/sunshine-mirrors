@@ -5,6 +5,7 @@ new() { W=$(mktemp -d); L=$W/r/etc/pacman.d/mirrorlist; REC=$W/r/var/lib/sunshin
   mkdir -p "$W/bin" "${L%/*}" "${REC%/*}"; printf 'Server = https://old.example/$repo/os/$arch\n' > "$L"; ours   # by default the current list is the tool's own
   printf '#!/bin/sh\necho ran >> %s\nfor a in "$@"; do case $a in --save=*) cp %s "${a#*=}";; esac; done\n[ -s %s ]\n' "$W/ranks" "$W/ranked" "$W/ranked" > "$W/bin/rate-mirrors"
   printf '#!/bin/sh\nexit 1\n' > "$W/bin/reflector"; printf '#!/bin/sh\nexit 1\n' > "$W/bin/pacman"
+  for x in sudo pkexec su pacman-key; do printf '#!/bin/sh\nexit 97\n' > "$W/bin/$x"; done   # never the host's
   # curl: $W/dead = no network, $W/dead.HOST = that mirror is down, $W/time.HOST = its lastupdate
   cat > "$W/bin/curl" <<EOF
 #!/bin/sh
@@ -16,7 +17,7 @@ EOF
   chmod +x "$W/bin/"*; : > "$W/ranked"; }
 ours() { sha256sum < "$L" > "$REC"; touch -d '2 days ago' "$REC"; }
 good() { for i in 1 2 3 4 5 6; do echo "Server = https://m$i.example/\$repo/os/\$arch"; done > "$W/ranked"; }
-run() { SUNSHINE_ROOT=$W/r PATH=$W/bin:$PATH "$M" "$@" >"$W/out" 2>&1; }
+run() { SUNSHINE_ROOT=$W/r PATH=$W/bin:$PATH setpriv --no-new-privs "$M" "$@" >"$W/out" 2>&1; }
 cur() { cat "$W/r/etc/pacman.d/mirrorlist"; }
 new; good; run refresh arch; check "good list installed" grep -q m1.example "$W/r/etc/pacman.d/mirrorlist"; check "old list backed up" grep -q old.example "$W/r/etc/pacman.d/mirrorlist.sunshine-1"
 run restore arch; check "restore" grep -q old.example "$W/r/etc/pacman.d/mirrorlist"
@@ -47,4 +48,15 @@ run refresh arch --now; check "--now ranks again" [ -s "$W/ranks" ]
 : > "$W/ranks"; : > "$W/dead.m1.example"; run refresh arch; check "a dead first mirror ranks again" [ -s "$W/ranks" ]
 # never without a server
 new; printf '#Server = https://x.example/$repo\n' > "$L"; run refresh arch; rc=$?; check "no server and no ranking: fails" [ $rc = 1 ]; check "but leaves the Arch geo mirror" grep -q '^Server = https://geo.mirror.pkgbuild.com/' "$L"
+# a list another tool rewrote is the user's only while it is current
+new; good; printf 'Server = https://stale.example/$repo/os/$arch\nServer = https://m9.example/$repo/os/$arch\n' > "$L"
+echo "$now" > "$W/time.geo.mirror.pkgbuild.com"; echo "$old" > "$W/time.stale.example"; run refresh arch; check "foreign list with a stale first mirror is replaced" [ "$(first)" = m1.example ]; check "and backed up" grep -q stale.example "$L.sunshine-1"
+new; good; printf 'Server = https://fresh.example/$repo/os/$arch\n' > "$L"; echo "$now" > "$W/time.geo.mirror.pkgbuild.com"; echo "$now" > "$W/time.fresh.example"; run refresh arch; check "foreign list that is current is kept" [ "$(first)" = fresh.example ]
+# a LAN list (http, file) is the user's whatever the scheme
+new; good; rm "$REC"; printf 'Server = http://lan.example/$repo/os/$arch\n' > "$L"; run refresh arch; check "http list kept" grep -q lan.example "$L"
+new; good; rm "$REC"; printf 'Server = file:///srv/mirror/$repo/os/$arch\n' > "$L"; run refresh arch; check "file list kept" grep -q file:///srv "$L"
+# the fallback line starts its own line
+new; printf '#Server = https://x.example/$repo' > "$L"; run refresh arch; check "fallback not glued to a comment" grep -q '^Server = https://geo.mirror.pkgbuild.com/' "$L"
+# the first backup (the list as found) is never pruned
+new; good; echo '# found' >> "$L"; for i in 1 2 3 4 5; do run refresh arch --force; echo "# v$i" >> "$L"; done; check "the first backup stays" grep -q '# found' "$L.sunshine-orig"; check "rolling backups are capped" [ ! -e "$L.sunshine-4" ]
 echo "passed $pass, failed $fail"; [ $fail = 0 ]
